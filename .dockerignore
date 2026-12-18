@@ -1,0 +1,9 @@
+.git
+.github
+.gitea
+.gitignore
+.dockerignore
+*.md
+test-config.sh
+cache
+logs
