@@ -28,6 +28,12 @@ if [ "$ENGINE" = "podman" ]; then
 fi
 
 run() {
+    # Config-generation tests do not need dnscrypt-proxy to fetch remote
+    # resolver lists, which is unreliable on CI runners without outbound DNS.
+    "$ENGINE" run --rm -e SKIP_CONFIG_CHECK=true "$@"
+}
+
+run_validation() {
     "$ENGINE" run --rm "$@"
 }
 
@@ -57,6 +63,21 @@ expect_not_contains() {
     pass "$3"
 }
 
+expect_valid_toml() {
+    # $1 = config text, $2 = test label
+    if ! command -v python3 >/dev/null 2>&1; then
+        return 0
+    fi
+    if ! python3 -c 'import tomllib' >/dev/null 2>&1; then
+        return 0
+    fi
+    if ! printf '%s' "$1" | python3 -c 'import sys, tomllib; tomllib.loads(sys.stdin.read())' >/tmp/dnscrypt-test-toml.err 2>&1; then
+        printf 'FAIL: %s\n%s\n' "$2" "$(cat /tmp/dnscrypt-test-toml.err)" >&2
+        exit 1
+    fi
+    pass "$2"
+}
+
 expect_mode() {
     # $1 = expected mode, $2 = label, $3 = file path inside container, rest = docker run args
     _mode="$1"; _label="$2"; _file="$3"; shift 3
@@ -80,6 +101,7 @@ fi
 # Test 1: default configuration
 echo "Test 1: default configuration"
 config="$(run "$IMAGE" cat "$GENERATED_CONFIG")"
+expect_valid_toml "$config" "default config is valid TOML"
 expect_contains "$config" "listen_addresses = ['127.0.0.1:53']" "default listen_addresses"
 expect_contains "$config" "server_names = []" "default server_names"
 expect_contains "$config" "cache = true" "cache enabled by default"
@@ -151,7 +173,7 @@ echo
 
 # Test 8: optional top-level settings (proxy, log file)
 echo "Test 8: optional top-level settings"
-config="$(run -e SKIP_CONFIG_CHECK="true" \
+config="$(run \
     -e PROXY="socks5://127.0.0.1:9050" \
     -e LOG_FILE="/var/log/dnscrypt-proxy/dnscrypt-proxy.log" \
     "$IMAGE" cat "$GENERATED_CONFIG")"
@@ -180,7 +202,7 @@ echo
 
 # Test 10: invalid configuration fails the container
 echo "Test 10: invalid configuration is rejected"
-if $ENGINE run --rm -e MAX_CLIENTS="not-a-number" "$IMAGE" cat "$GENERATED_CONFIG" >/tmp/dnscrypt-test-invalid.out 2>/tmp/dnscrypt-test-invalid.err; then
+if run_validation -e MAX_CLIENTS="not-a-number" "$IMAGE" cat "$GENERATED_CONFIG" >/tmp/dnscrypt-test-invalid.out 2>/tmp/dnscrypt-test-invalid.err; then
     fail "invalid configuration was accepted"
 fi
 invalid_err="$(cat /tmp/dnscrypt-test-invalid.err)"
@@ -198,8 +220,8 @@ echo
 
 # Test 12: generated config file permissions
 echo "Test 12: generated config permissions"
-expect_mode "600" "runtime config is 0600" "/etc/dnscrypt-proxy/dnscrypt-proxy.toml" -e SKIP_CONFIG_CHECK=true "$IMAGE"
-expect_mode "600" "generated tmp config is 0600" "$GENERATED_CONFIG" -e SKIP_CONFIG_CHECK=true "$IMAGE"
+expect_mode "600" "runtime config is 0600" "/etc/dnscrypt-proxy/dnscrypt-proxy.toml" "$IMAGE"
+expect_mode "600" "generated tmp config is 0600" "$GENERATED_CONFIG" "$IMAGE"
 echo
 
 # Test 13: custom config marker/hash behavior (modified file stays custom)
@@ -209,7 +231,7 @@ chmod 777 "$tmpdir2"
 mount_opts="rw"
 if [ "$ENGINE" = "podman" ]; then mount_opts="rw,Z"; fi
 # generate once into writable mounted dir
-run -v "$tmpdir2:/etc/dnscrypt-proxy:$mount_opts" -e SKIP_CONFIG_CHECK=true -e SERVER_NAMES="cloudflare" "$IMAGE" sh -c 'true' >/dev/null 2>&1
+run -v "$tmpdir2:/etc/dnscrypt-proxy:$mount_opts" -e SERVER_NAMES="cloudflare" "$IMAGE" sh -c 'true' >/dev/null 2>&1
 # user edits config (file is owned by container uid after generation)
 $ENGINE run --rm -v "$tmpdir2:/etc/dnscrypt-proxy:$mount_opts" --entrypoint sh "$IMAGE" -c "printf '# user edited\nlisten_addresses = [\"127.0.0.1:53\"]\n' > /etc/dnscrypt-proxy/dnscrypt-proxy.toml"
 output2="$(run -v "$tmpdir2:/etc/dnscrypt-proxy:$mount_opts" "$IMAGE" cat /etc/dnscrypt-proxy/dnscrypt-proxy.toml)"
@@ -220,8 +242,8 @@ echo
 echo "Test 14: generated config regenerates from env when marker matches"
 tmpdir3="$(mktemp -d)"
 chmod 777 "$tmpdir3"
-run -v "$tmpdir3:/etc/dnscrypt-proxy:$mount_opts" -e SKIP_CONFIG_CHECK=true -e SERVER_NAMES="cloudflare" "$IMAGE" sh -c 'true' >/dev/null 2>&1
-run -v "$tmpdir3:/etc/dnscrypt-proxy:$mount_opts" -e SKIP_CONFIG_CHECK=true -e SERVER_NAMES="quad9" "$IMAGE" sh -c 'true' >/dev/null 2>&1
+run -v "$tmpdir3:/etc/dnscrypt-proxy:$mount_opts" -e SERVER_NAMES="cloudflare" "$IMAGE" sh -c 'true' >/dev/null 2>&1
+run -v "$tmpdir3:/etc/dnscrypt-proxy:$mount_opts" -e SERVER_NAMES="quad9" "$IMAGE" sh -c 'true' >/dev/null 2>&1
 config14="$($ENGINE run --rm --entrypoint cat -v "$tmpdir3:/etc/dnscrypt-proxy:$mount_opts" "$IMAGE" /etc/dnscrypt-proxy/dnscrypt-proxy.toml)"
 expect_contains "$config14" "server_names = ['quad9']" "generated config regenerated from env"
 rm -rf "$tmpdir2" "$tmpdir3" 2>/dev/null || true
@@ -229,7 +251,8 @@ echo
 
 # Test 15: special characters in quoted values
 echo "Test 15: TOML quoting for special characters"
-config="$(run -e SKIP_CONFIG_CHECK=true -e LOG_FILE='/var/log/dnscrypt-proxy/dns"crypt.log' -e MONITORING_UI_PASSWORD='p@ss"word' "$IMAGE" cat "$GENERATED_CONFIG")"
+config="$(run -e LOG_FILE='/var/log/dnscrypt-proxy/dns"crypt.log' -e MONITORING_UI_PASSWORD='p@ss"word' "$IMAGE" cat "$GENERATED_CONFIG")"
+expect_valid_toml "$config" "quoted values produce valid TOML"
 expect_contains "$config" 'log_file = "/var/log/dnscrypt-proxy/dns\"crypt.log"' "quoted log_file"
 expect_contains "$config" 'password = "p@ss\"word"' "quoted password"
 echo
