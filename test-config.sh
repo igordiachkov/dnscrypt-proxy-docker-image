@@ -21,7 +21,7 @@ fi
 
 IMAGE="${IMAGE:-dnscrypt-proxy:test}"
 GENERATED_CONFIG="/tmp/dnscrypt-proxy.generated.toml"
-LISTS_DIR="/etc/dnscrypt-proxy"
+LISTS_DIR="/etc/dnscrypt-proxy/lists"
 MOUNT_SUFFIX="ro"
 if [ "$ENGINE" = "podman" ]; then
     MOUNT_SUFFIX="ro,Z"
@@ -55,6 +55,17 @@ expect_not_contains() {
         exit 1
     fi
     pass "$3"
+}
+
+expect_mode() {
+    # $1 = expected mode, $2 = label, $3 = file path inside container, rest = docker run args
+    _mode="$1"; _label="$2"; _file="$3"; shift 3
+    _actual="$(run "$@" stat -c '%a' "$_file")"
+    if [ "$_actual" != "$_mode" ]; then
+        printf 'FAIL: %s\n  expected mode: %s\n  actual mode: %s\n' "$_label" "$_mode" "$_actual" >&2
+        exit 1
+    fi
+    pass "$_label"
 }
 
 echo "=== Testing dnscrypt-proxy image '$IMAGE' with '$ENGINE' ==="
@@ -93,6 +104,9 @@ config="$(run -e SERVER_NAMES="['cloudflare', 'quad9']" \
     "$IMAGE" cat "$GENERATED_CONFIG")"
 expect_contains "$config" "server_names = ['cloudflare', 'quad9']" "server_names from TOML list"
 expect_contains "$config" "listen_addresses = ['0.0.0.0:5353', '[::]:5353']" "multiple listen addresses"
+
+config="$(run -e LISTEN_ADDRESSES="[::]:5353" "$IMAGE" cat "$GENERATED_CONFIG")"
+expect_contains "$config" "listen_addresses = ['[::]:5353']" "single bracketed IPv6 listen address"
 echo
 
 # Test 4: cache settings
@@ -111,7 +125,7 @@ config="$(run -e MONITORING_UI_ENABLED="true" \
     "$IMAGE" cat "$GENERATED_CONFIG")"
 expect_contains "$config" "[monitoring_ui]" "monitoring_ui section"
 expect_contains "$config" "enabled = true" "monitoring_ui enabled"
-expect_contains "$config" "listen_address = '0.0.0.0:8080'" "monitoring_ui listen address"
+expect_contains "$config" "listen_address = \"0.0.0.0:8080\"" "monitoring_ui listen address"
 expect_contains "$config" "username = \"admin\"" "monitoring_ui username"
 echo
 
@@ -121,15 +135,15 @@ config="$(run -e QUERY_LOG_FILE="/var/log/dnscrypt-proxy/query.log" \
     -e QUERY_LOG_FORMAT="ltsv" \
     "$IMAGE" cat "$GENERATED_CONFIG")"
 expect_contains "$config" "[query_log]" "query_log section"
-expect_contains "$config" "file = '/var/log/dnscrypt-proxy/query.log'" "query_log file"
-expect_contains "$config" "format = 'ltsv'" "query_log format"
+expect_contains "$config" "file = \"/var/log/dnscrypt-proxy/query.log\"" "query_log file"
+expect_contains "$config" "format = \"ltsv\"" "query_log format"
 echo
 
 # Test 7: blocked names are written to a file
 echo "Test 7: blocked names"
 config="$(run -e BLOCKED_NAMES="*.ads.com,tracking.example.com" "$IMAGE" cat "$GENERATED_CONFIG")"
 expect_contains "$config" "[blocked_names]" "blocked_names section"
-expect_contains "$config" "blocked_names_file = '$LISTS_DIR/blocked-names.txt'" "blocked_names_file path"
+expect_contains "$config" "blocked_names_file = \"$LISTS_DIR/blocked-names.txt\"" "blocked_names_file path"
 blocked="$(run -e BLOCKED_NAMES="*.ads.com,tracking.example.com" "$IMAGE" cat "$LISTS_DIR/blocked-names.txt")"
 expect_contains "$blocked" "*.ads.com" "blocked-names.txt content"
 expect_contains "$blocked" "tracking.example.com" "blocked-names.txt content"
@@ -141,8 +155,8 @@ config="$(run -e SKIP_CONFIG_CHECK="true" \
     -e PROXY="socks5://127.0.0.1:9050" \
     -e LOG_FILE="/var/log/dnscrypt-proxy/dnscrypt-proxy.log" \
     "$IMAGE" cat "$GENERATED_CONFIG")"
-expect_contains "$config" "proxy = 'socks5://127.0.0.1:9050'" "proxy"
-expect_contains "$config" "log_file = '/var/log/dnscrypt-proxy/dnscrypt-proxy.log'" "log_file"
+expect_contains "$config" "proxy = \"socks5://127.0.0.1:9050\"" "proxy"
+expect_contains "$config" "log_file = \"/var/log/dnscrypt-proxy/dnscrypt-proxy.log\"" "log_file"
 echo
 
 # Test 9: custom mounted configuration is used as-is
@@ -158,14 +172,66 @@ output="$(run -v "$tmpdir/dnscrypt-proxy.toml:/etc/dnscrypt-proxy/dnscrypt-proxy
     "$IMAGE" cat /etc/dnscrypt-proxy/dnscrypt-proxy.toml)"
 expect_contains "$output" "custom configuration marker" "mounted config is used"
 expect_contains "$output" "server_names = ['cloudflare']" "mounted config content"
+
+# warning should be visible when custom config is used
+warn_output="$($ENGINE run --rm -v "$tmpdir/dnscrypt-proxy.toml:/etc/dnscrypt-proxy/dnscrypt-proxy.toml:$MOUNT_SUFFIX" "$IMAGE" sh -c 'true' 2>&1)"
+expect_contains "$warn_output" "environment variables are ignored when a custom dnscrypt-proxy.toml is mounted" "custom config warning"
 echo
 
 # Test 10: invalid configuration fails the container
 echo "Test 10: invalid configuration is rejected"
-if run -e MAX_CLIENTS="not-a-number" "$IMAGE" cat "$GENERATED_CONFIG" >/dev/null 2>&1; then
+if $ENGINE run --rm -e MAX_CLIENTS="not-a-number" "$IMAGE" cat "$GENERATED_CONFIG" >/tmp/dnscrypt-test-invalid.out 2>/tmp/dnscrypt-test-invalid.err; then
     fail "invalid configuration was accepted"
 fi
+invalid_err="$(cat /tmp/dnscrypt-test-invalid.err)"
+expect_contains "$invalid_err" "Configuration validation failed" "invalid config error message"
 pass "invalid configuration is rejected"
+echo
+
+# Test 11: read-only root filesystem with generated lists
+echo "Test 11: read-only root filesystem"
+config="$(run --read-only --tmpfs /tmp -e BLOCKED_NAMES="*.ads.com" "$IMAGE" cat "$GENERATED_CONFIG")"
+expect_contains "$config" "blocked_names_file = \"/tmp/dnscrypt-proxy/lists/blocked-names.txt\"" "read-only list path"
+blocked="$(run --read-only --tmpfs /tmp -e BLOCKED_NAMES="*.ads.com" "$IMAGE" cat /tmp/dnscrypt-proxy/lists/blocked-names.txt)"
+expect_contains "$blocked" "*.ads.com" "read-only list content"
+echo
+
+# Test 12: generated config file permissions
+echo "Test 12: generated config permissions"
+expect_mode "600" "runtime config is 0600" "/etc/dnscrypt-proxy/dnscrypt-proxy.toml" -e SKIP_CONFIG_CHECK=true "$IMAGE"
+expect_mode "600" "generated tmp config is 0600" "$GENERATED_CONFIG" -e SKIP_CONFIG_CHECK=true "$IMAGE"
+echo
+
+# Test 13: custom config marker/hash behavior (modified file stays custom)
+echo "Test 13: marker/hash preserves user-edited config in writable dir"
+tmpdir2="$(mktemp -d)"
+chmod 777 "$tmpdir2"
+mount_opts="rw"
+if [ "$ENGINE" = "podman" ]; then mount_opts="rw,Z"; fi
+# generate once into writable mounted dir
+run -v "$tmpdir2:/etc/dnscrypt-proxy:$mount_opts" -e SKIP_CONFIG_CHECK=true -e SERVER_NAMES="cloudflare" "$IMAGE" sh -c 'true' >/dev/null 2>&1
+# user edits config (file is owned by container uid after generation)
+$ENGINE run --rm -v "$tmpdir2:/etc/dnscrypt-proxy:$mount_opts" --entrypoint sh "$IMAGE" -c "printf '# user edited\nlisten_addresses = [\"127.0.0.1:53\"]\n' > /etc/dnscrypt-proxy/dnscrypt-proxy.toml"
+output2="$(run -v "$tmpdir2:/etc/dnscrypt-proxy:$mount_opts" "$IMAGE" cat /etc/dnscrypt-proxy/dnscrypt-proxy.toml)"
+expect_contains "$output2" "# user edited" "user-edited config preserved"
+echo
+
+# Test 14: unchanged generated config is regenerated from env
+echo "Test 14: generated config regenerates from env when marker matches"
+tmpdir3="$(mktemp -d)"
+chmod 777 "$tmpdir3"
+run -v "$tmpdir3:/etc/dnscrypt-proxy:$mount_opts" -e SKIP_CONFIG_CHECK=true -e SERVER_NAMES="cloudflare" "$IMAGE" sh -c 'true' >/dev/null 2>&1
+run -v "$tmpdir3:/etc/dnscrypt-proxy:$mount_opts" -e SKIP_CONFIG_CHECK=true -e SERVER_NAMES="quad9" "$IMAGE" sh -c 'true' >/dev/null 2>&1
+config14="$($ENGINE run --rm --entrypoint cat -v "$tmpdir3:/etc/dnscrypt-proxy:$mount_opts" "$IMAGE" /etc/dnscrypt-proxy/dnscrypt-proxy.toml)"
+expect_contains "$config14" "server_names = ['quad9']" "generated config regenerated from env"
+rm -rf "$tmpdir2" "$tmpdir3" 2>/dev/null || true
+echo
+
+# Test 15: special characters in quoted values
+echo "Test 15: TOML quoting for special characters"
+config="$(run -e SKIP_CONFIG_CHECK=true -e LOG_FILE='/var/log/dnscrypt-proxy/dns"crypt.log' -e MONITORING_UI_PASSWORD='p@ss"word' "$IMAGE" cat "$GENERATED_CONFIG")"
+expect_contains "$config" 'log_file = "/var/log/dnscrypt-proxy/dns\"crypt.log"' "quoted log_file"
+expect_contains "$config" 'password = "p@ss\"word"' "quoted password"
 echo
 
 echo "=== All tests passed ==="

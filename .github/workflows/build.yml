@@ -9,9 +9,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
-  attestations: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,12 +17,35 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/dnscrypt-proxy
-  DNSCRYPT_VERSION: "2.1.18"
 
 jobs:
-  build:
-    name: Build multi-arch image
+  test:
+    name: Configuration smoke tests
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build test image
+        run: docker build -t dnscrypt-proxy:test .
+
+      - name: Run configuration tests
+        env:
+          ENGINE: docker
+          IMAGE: dnscrypt-proxy:test
+          SKIP_BUILD: "true"
+        run: bash test-config.sh
+
+  publish:
+    name: Build and push multi-arch image
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,7 +63,6 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=ref,event=branch
-            type=ref,event=pr
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
@@ -55,7 +74,6 @@ jobs:
             org.opencontainers.image.licenses=ISC
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -69,37 +87,18 @@ jobs:
           context: .
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            DNSCRYPT_VERSION=${{ env.DNSCRYPT_VERSION }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true
           sbom: true
 
       - name: Attest build provenance
-        if: github.event_name != 'pull_request' && github.event.repository.visibility == 'public'
+        if: github.event.repository.visibility == 'public'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
-
-  test:
-    name: Configuration smoke tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Build test image
-        run: docker build -t dnscrypt-proxy:test .
-
-      - name: Run configuration tests
-        env:
-          ENGINE: docker
-          IMAGE: dnscrypt-proxy:test
-          SKIP_BUILD: "true"
-        run: bash test-config.sh

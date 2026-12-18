@@ -192,7 +192,7 @@ keepalive = ${KEEPALIVE}
 ## The response quality still depends on the server itself.
 
 # lb_strategy = 'wp2'
-lb_strategy = '${LB_STRATEGY}'
+lb_strategy = ${LB_STRATEGY}
 
 ## Set to `true` to constantly try to estimate the latency of all the resolvers
 ## and adjust the load-balancing parameters accordingly, or to `false` to disable.
@@ -631,7 +631,7 @@ cache_neg_max_ttl = ${CACHE_NEG_MAX_TTL}
 
 [sources.public-resolvers]
 urls = [
-  '${RESOLVER_LIST_URL}',
+  ${RESOLVER_LIST_URL},
 ]
 cache_file = 'public-resolvers.md'
 minisign_key = 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
@@ -868,13 +868,13 @@ key = ""
 enabled = ${MONITORING_UI_ENABLED}
 
 ## Listen address for the monitoring UI
-listen_address = '${MONITORING_UI_LISTEN}'
+listen_address = ${MONITORING_UI_LISTEN}
 
 ## Optional username and password for basic authentication
 ## To disable authentication, set username to an empty string: username = ""
 ## If both username and password are empty, no authentication is required
-username = "${MONITORING_UI_USERNAME}"
-password = "${MONITORING_UI_PASSWORD}"
+username = ${MONITORING_UI_USERNAME}
+password = ${MONITORING_UI_PASSWORD}
 
 ## Optional TLS certificate and key for HTTPS
 ## If both are empty, HTTP will be used

@@ -7,7 +7,7 @@ FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS builder
 
 ARG DNSCRYPT_VERSION
 ARG TARGETOS=linux
-ARG TARGETARCH
+ARG TARGETARCH=amd64
 
 RUN apk add --no-cache git
 

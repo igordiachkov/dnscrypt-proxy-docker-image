@@ -35,13 +35,14 @@ ENGINE=podman bash test-config.sh
 ## Architecture
 
 - Single Dockerfile builds the Go binary from dnscrypt-proxy source (pinned via `DNSCRYPT_VERSION` build arg, currently `2.1.18`)
-- Build stage runs natively on the build host (`$BUILDPLATFORM`) and cross-compiles with `GOOS`/`GOARCH`
+- Build stage runs natively on the build host (`$BUILDPLATFORM`) and cross-compiles with `GOOS`/`GOARCH`; `TARGETARCH` defaults to `amd64` for legacy builder fallback
 - `docker-entrypoint.sh` generates TOML config at container startup via `envsubst`
-- If a user mounts their own `dnscrypt-proxy.toml`, the entrypoint skips generation and uses it directly. Detection: `/etc/dnscrypt-proxy/dnscrypt-proxy.toml` exists but `/etc/dnscrypt-proxy/.generated` marker does not; the template lives in `/usr/share/dnscrypt-proxy/`
+- If a user mounts their own `dnscrypt-proxy.toml`, the entrypoint skips generation and uses it directly. Detection: config is treated as generated only when `/etc/dnscrypt-proxy/.generated` contains the SHA-256 of the current config; otherwise the file is treated as user-provided. The template lives in `/usr/share/dnscrypt-proxy/`
 - Generated config is copied to `/etc/dnscrypt-proxy/dnscrypt-proxy.toml` (so relative cache/log paths resolve there); on read-only filesystems the entrypoint runs from `/tmp/dnscrypt-proxy.generated.toml` instead
-- List variables (`LISTEN_ADDRESSES`, `SERVER_NAMES`, `BOOTSTRAP_RESOLVERS`) accept both comma-separated values and TOML arrays; the entrypoint normalises them
+- List variables (`LISTEN_ADDRESSES`, `SERVER_NAMES`, `BOOTSTRAP_RESOLVERS`) accept both comma-separated values and TOML arrays; the entrypoint normalises them. Bare bracketed IPv6 addresses like `[::]:53` are treated as single values.
 - `QUERY_LOG_FILE`, `NX_LOG_FILE`, `BLOCKED_NAMES`, `BLOCKED_IPS`, `ALLOWED_NAMES`, `ALLOWED_IPS` are appended as optional TOML sections; `envsubst` cannot do conditionals, so the entrypoint generates them itself
-- `LOG_FILE` and `PROXY` are injected at the `# @@OPTIONAL_TOP_LEVEL@@` marker (top-level keys must precede TOML tables)
+- Generated list files are written to `/etc/dnscrypt-proxy/lists/` when writable, otherwise `/tmp/dnscrypt-proxy/lists/`
+- `LOG_FILE` and `PROXY` are injected at the `# @@OPTIONAL_TOP_LEVEL@@` marker (top-level keys must precede TOML tables); injected string values are TOML-quoted
 - Config validation runs by default; skip with `SKIP_CONFIG_CHECK=true`
 - Passing a non-`dnscrypt-proxy` command (e.g. `cat`, `sh`) runs it after config generation, which the tests rely on
 
