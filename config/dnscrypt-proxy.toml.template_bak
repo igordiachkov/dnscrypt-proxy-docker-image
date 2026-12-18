@@ -1,0 +1,94 @@
+##############################################
+# dnscrypt-proxy configuration for Docker    #
+# Generated from environment variables       #
+##############################################
+
+# Listen addresses
+listen_addresses = ${LISTEN_ADDRESSES}
+
+# Maximum number of simultaneous client connections
+max_clients = ${MAX_CLIENTS}
+
+# Server selection
+server_names = ${SERVER_NAMES}
+ipv4_servers = ${IPV4_SERVERS}
+ipv6_servers = ${IPV6_SERVERS}
+dnscrypt_servers = ${DNSCRYPT_SERVERS}
+doh_servers = ${DOH_SERVERS}
+odoh_servers = ${ODOH_SERVERS}
+
+# Server requirements
+require_dnssec = ${REQUIRE_DNSSEC}
+require_nolog = ${REQUIRE_NOLOG}
+require_nofilter = ${REQUIRE_NOFILTER}
+
+# Connection settings
+force_tcp = ${FORCE_TCP}
+http3 = ${HTTP3}
+http3_probe = ${HTTP3_PROBE}
+timeout = ${TIMEOUT}
+keepalive = ${KEEPALIVE}
+bootstrap_resolvers = ${BOOTSTRAP_RESOLVERS}
+ignore_system_dns = ${IGNORE_SYSTEM_DNS}
+
+# Load balancing
+lb_strategy = '${LB_STRATEGY}'
+lb_estimator = ${LB_ESTIMATOR}
+
+# DNS cache
+cache = ${CACHE}
+cache_size = ${CACHE_SIZE}
+cache_min_ttl = ${CACHE_MIN_TTL}
+cache_max_ttl = ${CACHE_MAX_TTL}
+cache_neg_min_ttl = ${CACHE_NEG_MIN_TTL}
+cache_neg_max_ttl = ${CACHE_NEG_MAX_TTL}
+
+# Logging
+log_level = ${LOG_LEVEL}
+${LOG_FILE:+log_file = '${LOG_FILE}'}
+use_syslog = ${USE_SYSLOG}
+log_files_max_size = ${LOG_FILES_MAX_SIZE}
+log_files_max_age = ${LOG_FILES_MAX_AGE}
+log_files_max_backups = ${LOG_FILES_MAX_BACKUPS}
+
+# Query logging
+${QUERY_LOG_FILE:+[query_log]
+  file = '${QUERY_LOG_FILE}'
+  format = '${QUERY_LOG_FORMAT}'
+  ignored_qtypes = ['DNSKEY', 'NS']}
+
+${NX_LOG_FILE:+[nx_log]
+  file = '${NX_LOG_FILE}'
+  format = '${NX_LOG_FORMAT}'}
+
+# Blocked names
+${BLOCKED_NAMES:+[blocked_names]
+  blocked_names = ${BLOCKED_NAMES}}
+
+# Blocked IPs
+${BLOCKED_IPS:+[blocked_ips]
+  blocked_ips = ${BLOCKED_IPS}}
+
+# Allowed names
+${ALLOWED_NAMES:+[allowed_names]
+  allowed_names = ${ALLOWED_NAMES}}
+
+# Allowed IPs
+${ALLOWED_IPS:+[allowed_ips]
+  allowed_ips = ${ALLOWED_IPS}}
+
+# Server sources
+[sources]
+  [sources.public-resolvers]
+    urls = ['${RESOLVER_LIST_URL}']
+    cache_file = 'public-resolvers.md'
+    minisign_key = 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
+    refresh_delay = ${REFRESH_DELAY}
+
+# Monitoring UI
+[monitoring_ui]
+  enabled = ${MONITORING_UI_ENABLED}
+  listen_address = '${MONITORING_UI_LISTEN}'
+  username = '${MONITORING_UI_USERNAME}'
+  password = '${MONITORING_UI_PASSWORD}'
+  prometheus_enabled = ${MONITORING_UI_PROMETHEUS}
